@@ -1,5 +1,5 @@
-# Use official Python 3.10.11 image
-FROM python:3.10.11-slim
+# Use official Python 3.10 image on Debian 12 (bookworm)
+FROM python:3.10-slim-bookworm
 
 # Set work directory
 WORKDIR /app
