@@ -9,31 +9,31 @@ from config import CHANNEL_ID
 
 thumb_path = "Extractor/thumbs/html-5.png"
 
+PLAYER_PREFIX = "https://api.extractor.workers.dev/player?url="
+
+def original_url(url):
+    """Remove our player wrapper to get back the link from the text file."""
+    return url[len(PLAYER_PREFIX):] if url.startswith(PLAYER_PREFIX) else url
+
 def extract_names_and_urls(file_content):
     """Extract names and URLs from the text content."""
     lines = file_content.strip().split("\n")
     data = []
     
     for line in lines:
-        if not line.strip():
+        # Split at the link itself, so names like "Topic: Maths | L2" stay whole
+        match = re.match(r'^(.*?)\s*(?:=>|->|[:|-])?\s*["\']?(https?://.*?)["\']?\s*$', line.strip())
+        if not match:
             continue
-            
-        separators = [':', ' - ', '|', '=>', '->']
-        for separator in separators:
-            if separator in line:
-                parts = line.split(separator, 1)
-                if len(parts) == 2:
-                    name = parts[0].strip()
-                    url = parts[1].strip()
-                    url = url.strip('"').strip("'").strip()
-                    
-                    # Handle classplusapp URLs
-                    if "media-cdn.classplusapp.com" in url:
-                        url = f"https://api.extractor.workers.dev/player?url={url}"
-                    
-                    data.append((name, url))
-                    break
-                    
+        name, url = match.group(1).strip(), match.group(2)
+        name = name or f"Link {len(data) + 1}"
+
+        # Handle classplusapp URLs
+        if "media-cdn.classplusapp.com" in url and not url.startswith(PLAYER_PREFIX):
+            url = PLAYER_PREFIX + url
+
+        data.append((name, url))
+
     return data
 
 def categorize_urls(urls):
@@ -1238,6 +1238,17 @@ async def handle_txt2html(client: Client, message: Message):
 )
 
         
+        # All video links together in one file
+        if videos:
+            links_path = os.path.join(os.path.dirname(file_path), f"{base_name}_video_links.txt")
+            with open(links_path, "w", encoding='utf-8') as f:
+                f.write("".join(f"{name}: {original_url(url)}\n" for name, url in videos))
+            await message.reply_document(
+                document=links_path,
+                caption=f"🎬 All video links: {len(videos)}"
+            )
+            os.remove(links_path)
+
         # Forward to channel if configured
         if CHANNEL_ID:
             await client.send_document(chat_id=CHANNEL_ID, document=html_file_path)

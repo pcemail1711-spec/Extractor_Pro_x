@@ -47,7 +47,7 @@ from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
 import config
 import logging
-from Extractor.html_converter.bot import handle_txt2html, show_txt2html_help
+from Extractor.html_converter.bot import handle_txt2html, show_txt2html_help, original_url
 from bs4 import BeautifulSoup
 import base64
 
@@ -920,24 +920,6 @@ def deobfuscate_url(encoded_url):
     except:
         return encoded_url
 
-async def fetch_url(session, url):
-    """Fetch URL from API asynchronously and extract actual URL."""
-    try:
-        if 'api.extractor.workers.dev' in url:
-            # Extract URL from the API URL if it's in the format
-            url_param = re.search(r'url=([^&]+)', url)
-            if url_param:
-                return url_param.group(1)
-            # If not in URL, try fetching from API
-            async with session.get(url, timeout=10) as response:
-                if response.status == 200:
-                    data = await response.json()
-                    if 'url' in data:
-                        return data['url']
-    except:
-        pass
-    return url
-
 @app.on_message(filters.command("html2txt"))
 async def html_to_text_command(client: Client, message: Message):
     """Convert HTML file back to text format."""
@@ -972,83 +954,55 @@ async def html_to_text_command(client: Client, message: Message):
         # Parse HTML
         soup = BeautifulSoup(html_content, 'html.parser')
         
-        # Create aiohttp session for async requests
-        async with aiohttp.ClientSession() as session:
-            # Extract video links
-            video_links = []
-            tasks = []
-            video_names = []
-            
-            for div in soup.find_all('div', class_='list-group-item'):
-                onclick = div.get('onclick', '')
-                if 'playVideo' in onclick:
-                    encoded_url = re.search(r"playVideo\('([^']+)'\)", onclick)
-                    if encoded_url:
-                        url = deobfuscate_url(encoded_url.group(1))
-                        name = div.find('span').text.strip()
-                        if 'api.extractor.workers.dev' in url:
-                            tasks.append(fetch_url(session, url))
-                            video_names.append(name)
-                        else:
-                            # For non-API URLs, check if it contains url= parameter
-                            url_param = re.search(r'url=([^&]+)', url)
-                            if url_param:
-                                url = url_param.group(1)
-                            video_links.append((name, url))
-            
-            # Wait for all API requests to complete
-            if tasks:
-                results = await asyncio.gather(*tasks)
-                for name, url in zip(video_names, results):
-                    video_links.append((name, url))
+        # Extract video links, in the same order as the page
+        video_links = []
+        for div in soup.find_all('div', class_='list-group-item'):
+            onclick = div.get('onclick', '')
+            player = re.search(r"playVideo\('([^']+)'\)", onclick)
+            direct = re.search(r"window\.open\('([^']+)'", onclick)
+            if player:
+                url = original_url(deobfuscate_url(player.group(1)))
+            elif direct:
+                url = direct.group(1)
+            else:
+                continue
+            video_links.append((div.find('span').text.strip(), url))
+
+        # Extract PDF links
+        pdf_links = []
+        for div in soup.find_all('div', class_='list-group-item'):
+            view_btn = div.find('button', class_='view')
+            if view_btn and 'viewPDF' in view_btn.get('onclick', ''):
+                encoded_url = re.search(r"viewPDF\('([^']+)'\)", view_btn['onclick'])
+                if encoded_url:
+                    url = original_url(deobfuscate_url(encoded_url.group(1)))
+                    name = div.find('span').text.strip()
+                    pdf_links.append((name, url))
                 
-            # Extract PDF links
-            pdf_links = []
-            for div in soup.find_all('div', class_='list-group-item'):
-                view_btn = div.find('button', class_='view')
-                if view_btn and 'viewPDF' in view_btn.get('onclick', ''):
-                    encoded_url = re.search(r"viewPDF\('([^']+)'\)", view_btn['onclick'])
-                    if encoded_url:
-                        url = deobfuscate_url(encoded_url.group(1))
-                        # Check for url= parameter
-                        url_param = re.search(r'url=([^&]+)', url)
-                        if url_param:
-                            url = url_param.group(1)
-                        name = div.find('span').text.strip()
-                        pdf_links.append((name, url))
-                    
-            # Extract other links
-            other_links = []
-            for div in soup.find_all('div', class_='list-group-item'):
-                link = div.find('a', onclick=True)
-                if link and 'deobfuscateUrl' in link.get('onclick', ''):
-                    encoded_url = re.search(r"deobfuscateUrl\('([^']+)'\)", link['onclick'])
-                    if encoded_url:
-                        url = deobfuscate_url(encoded_url.group(1))
-                        # Check for url= parameter
-                        url_param = re.search(r'url=([^&]+)', url)
-                        if url_param:
-                            url = url_param.group(1)
-                        name = div.find('span').text.strip()
-                        other_links.append((name, url))
+        # Extract other links
+        other_links = []
+        for div in soup.find_all('div', class_='list-group-item'):
+            link = div.find('a', onclick=True)
+            if link and 'deobfuscateUrl' in link.get('onclick', ''):
+                encoded_url = re.search(r"deobfuscateUrl\('([^']+)'\)", link['onclick'])
+                if encoded_url:
+                    url = original_url(deobfuscate_url(encoded_url.group(1)))
+                    name = div.find('span').text.strip()
+                    other_links.append((name, url))
 
         # Create text content
         text_content = "🎥 Videos:\n"
         for name, url in video_links:
-            # URL decode the final URL
-            url = requests.utils.unquote(url)
             text_content += f"{name}:{url}\n"
             
         if pdf_links:
             text_content += "\n📄 PDFs:\n"
             for name, url in pdf_links:
-                url = requests.utils.unquote(url)
                 text_content += f"{name}:{url}\n"
                 
         if other_links:
             text_content += "\n🔗 Other Links:\n"
             for name, url in other_links:
-                url = requests.utils.unquote(url)
                 text_content += f"{name}:{url}\n"
                 
         text_content += "\n@GodxBots"
