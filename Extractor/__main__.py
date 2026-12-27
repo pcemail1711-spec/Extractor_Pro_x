@@ -1,10 +1,7 @@
 import asyncio
 import importlib
 import signal
-import logging
 from pyrogram import idle
-from pyrogram.handlers import MessageHandler
-from Extractor import app
 from Extractor.modules import ALL_MODULES
 
 loop = asyncio.get_event_loop()
@@ -19,18 +16,9 @@ def shutdown():
 signal.signal(signal.SIGTERM, lambda s, f: loop.create_task(should_exit.set()))
 signal.signal(signal.SIGINT, lambda s, f: loop.create_task(should_exit.set()))
 
-async def log_incoming(_, message):
-    text = message.text or ""
-    command = text.split()[0] if text.startswith("/") else "-"
-    logging.info("Received message from chat %s, command %s", message.chat.id, command)
-
 async def sumit_boot():
     for all_module in ALL_MODULES:
         importlib.import_module("Extractor.modules." + all_module)
-
-    # Own group, so it runs next to the real handlers without blocking them
-    app.add_handler(MessageHandler(log_incoming), group=-1)
-    logging.info("Listening as @%s", (await app.get_me()).username)
 
     print("» ʙᴏᴛ ᴅᴇᴘʟᴏʏ sᴜᴄᴄᴇssғᴜʟʟʏ ✨ 🎉")
     await idle()  # keeps the bot alive
